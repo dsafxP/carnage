@@ -57,7 +57,16 @@ def test_unsafe_components_are_rejected(value: str) -> None:
 
 @pytest.mark.parametrize(
     "value",
-    ["app-editors/vim", "=app-editors/vim-9.0.0", "sys-apps/portage:0", "~dev-libs/foo-1.2_beta", ">=a/b-1"],
+    [
+        "app-editors/vim",
+        "=app-editors/vim-9.0.0",
+        "sys-apps/portage:0",
+        "~dev-libs/foo-1.2_beta",
+        ">=a/b-1",
+        "=dev-python/mkdocs-1.6.1::stuff",
+        "dev-python/mkdocs::stuff",
+        "=dev-python/mkdocs-1.6.1::gentoo",
+    ],
 )
 def test_valid_atoms_are_accepted(value: str) -> None:
     assert is_valid_atom(value)
@@ -65,7 +74,19 @@ def test_valid_atoms_are_accepted(value: str) -> None:
 
 @pytest.mark.parametrize(
     "value",
-    ["-evil/pkg", "cat/../../etc", "cat/name; rm -rf /", "no-slash", "cat/name extra", "--help"],
+    [
+        "-evil/pkg",
+        "cat/../../etc",
+        "cat/name; rm -rf /",
+        "no-slash",
+        "cat/name extra",
+        "--help",
+        "=dev-python/mkdocs-1.6.1::",
+        "dev-python/mkdocs::-evil",
+        "dev-python/mkdocs::has space",
+        "=dev-python/mkdocs-1.6.1::stuff extra",
+        "cat/name::repo/sub",
+    ],
 )
 def test_unsafe_atoms_are_rejected(value: str) -> None:
     assert not is_valid_atom(value)
@@ -191,4 +212,5 @@ def test_valid_atoms_pass_the_command_guards() -> None:
     app = Mock()
 
     assert not _reject_unsafe_atom(app, "=app-editors/vim-9.0.0")
+    assert not _reject_unsafe_atom(app, "=dev-python/mkdocs-1.6.1::stuff")
     app.notify.assert_not_called()

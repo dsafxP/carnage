@@ -17,10 +17,14 @@ from carnage.core.args import get_config_path
 # or "." so getopt can never mistake it for an option.
 _COMPONENT_RE = re.compile(r"[A-Za-z0-9_+][A-Za-z0-9_+.-]*")
 
-# An optional version operator, a category, a name and an optional slot.
+# An optional version operator, a category, a name, an optional slot, and
+# an optional repo pin (::repo), as built for versions from non-gentoo
+# overlays. Every component shares one class so getopt still cannot read
+# any of them as an option.
 _ATOM_RE = re.compile(
     r"(?:[<>]=?|~|=)?[A-Za-z0-9_+][A-Za-z0-9_+.-]*/[A-Za-z0-9_+][A-Za-z0-9_+.-]*"
     r"(?::[A-Za-z0-9_+][A-Za-z0-9_+.-]*)?"
+    r"(?:::[A-Za-z0-9_+][A-Za-z0-9_+.-]*)?"
 )
 
 # Programs whose "-c" argument is shell program text rather than plain data.
