@@ -155,7 +155,7 @@ def _package() -> Package:
 def _news_item(index: int):
     from carnage.core.portage.news import News
 
-    return News(index=index, name=f"item-{index}", date="2024-01-15", title="Title", read=False)
+    return News(index=index, name=f"item-{index}", repo="gentoo", date="2024-01-15", title="Title", read=False)
 
 
 def _glsa(glsa_id: str):

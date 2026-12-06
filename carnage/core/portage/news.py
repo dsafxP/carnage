@@ -1,4 +1,4 @@
-"""Utilities for managing Gentoo repository news."""
+"""Utilities for managing repository news (GLEP 42)."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -14,16 +14,16 @@ from carnage.core.operation import start_operation
 from carnage.core.portage.portageq import ctx
 from carnage.core.unix import current_user_in_group
 
-_NEWS_REPO_ID = "gentoo"
 _LANGUAGE_ID = "en"
 
 
 @dataclass
 class News:
-    """Represents a Gentoo news item."""
+    """Represents a repository news item."""
 
     index: int
     name: str
+    repo: str
     date: str
     title: str
     read: bool
@@ -36,10 +36,10 @@ class News:
 
     def __str__(self) -> str:
         status: str = "Read" if self.read else "Unread"
-        return f"[{self.date}] {self.title} ({status})"
+        return f"[{self.repo}] [{self.date}] {self.title} ({status})"
 
     def __repr__(self) -> str:
-        return f"News(date={self.date!r}, title={self.title!r}, read={self.read})"
+        return f"News(repo={self.repo!r}, date={self.date!r}, title={self.title!r}, read={self.read})"
 
 
 def _news_tracking_dir() -> Path:
@@ -47,16 +47,24 @@ def _news_tracking_dir() -> Path:
     return Path(ctx.settings["EROOT"]) / NEWS_LIB_PATH / "news"
 
 
-def _unread_file() -> Path:
-    return _news_tracking_dir() / f"news-{_NEWS_REPO_ID}.unread"
+def _unread_file(repo: str) -> Path:
+    return _news_tracking_dir() / f"news-{repo}.unread"
 
 
-def _read_file() -> Path:
-    return _news_tracking_dir() / f"news-{_NEWS_REPO_ID}.read"
+def _read_file(repo: str) -> Path:
+    return _news_tracking_dir() / f"news-{repo}.read"
 
 
-def _news_dir() -> Path:
-    return ctx.gentoo_repo_path / "metadata" / "news"
+def _news_repos() -> list[tuple[str, Path]]:
+    """Installed repos shipping a news directory, in repo priority order."""
+    repos: list[tuple[str, Path]] = []
+
+    for repo in ctx.settings.repositories:
+        news_dir = Path(repo.location) / "metadata" / "news"
+        if news_dir.is_dir():
+            repos.append((repo.name, news_dir))
+
+    return repos
 
 
 def _profile_path() -> str | None:
@@ -114,26 +122,22 @@ def get_news() -> list[News]:
     """
     Get all news items that eselect is currently tracking (unread and read).
 
-    eselect maintains two files per repo:
-      - news-gentoo.unread  items that are relevant and not yet read
-      - news-gentoo.read    items that have been read
-
-    Items absent from both files have been purged or were never relevant,
-    and are not shown. Relevancy is additionally verified via portage's
-    NewsItem.isRelevant() so that items added to the tracking files before
-    a system change are not shown if they no longer apply.
+    Every installed repo ships its own pair of eselect tracking files
+    (news-<repo>.unread / news-<repo>.read) and its own metadata/news
+    directory. Only items eselect is actively tracking are shown; relevancy
+    is additionally verified via portage's NewsItem.isRelevant().
 
     Returns:
-        List of News objects sorted by date (unread first, then read).
+        List of News objects, unread first, then by date.
     """
-    news_dir: Path = _news_dir()
+    tracked: dict[str, tuple[set[str], set[str]]] = {}
 
-    if not news_dir.exists():
-        return []
+    for repo, _news_dir in _news_repos():
+        unread: set[str] = _read_tracking_set(_unread_file(repo))
+        read: set[str] = _read_tracking_set(_read_file(repo))
 
-    unread: set[str] = _read_tracking_set(_unread_file())
-    read: set[str] = _read_tracking_set(_read_file())
-    tracked: set[str] = unread | read
+        if unread | read:
+            tracked[repo] = (unread, read)
 
     if not tracked:
         return []
@@ -142,46 +146,54 @@ def get_news() -> list[News]:
     news_items: list[News] = []
     index = 1
 
-    for item_dir in sorted(news_dir.iterdir()):
-        if not item_dir.is_dir():
+    for repo, news_dir in _news_repos():
+        if repo not in tracked:
             continue
 
-        item_name: str = item_dir.name
+        unread, read = tracked[repo]
 
-        # Only show items eselect is actively tracking.
-        if item_name not in tracked:
-            continue
+        for item_dir in sorted(news_dir.iterdir()):
+            if not item_dir.is_dir():
+                continue
 
-        news_file: Path = item_dir / f"{item_name}.{_LANGUAGE_ID}.txt"
-        if not news_file.exists():
-            continue
+            item_name: str = item_dir.name
 
-        item = NewsItem(str(news_file), item_name)
-        if not item.isValid():
-            continue
-        if not item.isRelevant(ctx.vardbapi, ctx.settings, profile):
-            continue
+            # Only show items eselect is actively tracking.
+            if item_name not in unread and item_name not in read:
+                continue
 
-        metadata: dict[str, str] = _parse_news_file(news_file)
-        date: str = item_name[:10] if len(item_name) >= 10 else item_name
+            news_file: Path = item_dir / f"{item_name}.{_LANGUAGE_ID}.txt"
+            if not news_file.exists():
+                continue
 
-        news_items.append(
-            News(
-                index=index,
-                name=item_name,
-                date=date,
-                title=metadata.get("title", item_name),
-                read=item_name in read,
-                author=metadata.get("author"),
-                posted=metadata.get("posted"),
-                revision=metadata.get("revision"),
-                format_version=metadata.get("news_item_format"),
-                display_if_installed=metadata.get("display_if_installed"),
-                content=metadata.get("content"),
+            item = NewsItem(str(news_file), item_name)
+            if not item.isValid():
+                continue
+            if not item.isRelevant(ctx.vardbapi, ctx.settings, profile):
+                continue
+
+            metadata: dict[str, str] = _parse_news_file(news_file)
+            date: str = item_name[:10] if len(item_name) >= 10 else item_name
+
+            news_items.append(
+                News(
+                    index=index,
+                    name=item_name,
+                    repo=repo,
+                    date=date,
+                    title=metadata.get("title", item_name),
+                    read=item_name in read,
+                    author=metadata.get("author"),
+                    posted=metadata.get("posted"),
+                    revision=metadata.get("revision"),
+                    format_version=metadata.get("news_item_format"),
+                    display_if_installed=metadata.get("display_if_installed"),
+                    content=metadata.get("content"),
+                )
             )
-        )
-        index += 1
+            index += 1
 
+    news_items.sort(key=lambda item: (item.read, item.date))
     return news_items
 
 

@@ -1,4 +1,4 @@
-"""News tab widget for displaying Gentoo repository news."""
+"""News tab widget for displaying repository news."""
 
 from collections.abc import Callable
 from typing import Any, ClassVar
@@ -17,7 +17,7 @@ from carnage.tui.widgets.table_tab import TableTab
 
 
 class NewsTab(TableTab):
-    """Widget for displaying and managing Gentoo news."""
+    """Widget for displaying and managing repository news."""
 
     TABLE_ID = "news-table"
     LOADING_ID = "news-loading"
@@ -26,6 +26,7 @@ class NewsTab(TableTab):
     _SORT_KEYS: ClassVar[dict[str, Callable[[News], Any]]] = {
         "Status": lambda news: news.read,
         "Date": lambda news: news.date,
+        "Repo": lambda news: news.repo.lower(),
         "Title": lambda news: news.title.lower(),
     }
 
@@ -63,7 +64,7 @@ class NewsTab(TableTab):
 
         table: DataTable = self.query_one("#news-table", DataTable)
 
-        table.add_columns("Status", "Date", "Title")
+        table.add_columns("Status", "Date", "Repo", "Title")
         self._capture_header_labels()
         self.hide_details()
 
@@ -115,7 +116,7 @@ class NewsTab(TableTab):
 
         for news in self.news_items:
             status: str = "[dim]Read[/]" if news.read else "[green]New[/]"
-            table.add_row(status, news.date, news.title, key=str(news.index))
+            table.add_row(status, news.date, news.repo, news.title, key=str(news.index))
 
         self.update_button_states()
 
@@ -151,7 +152,7 @@ class NewsTab(TableTab):
         header_widget: Static = self.query_one("#news-header", Static)
         content_widget: Static = self.query_one("#news-content", Static)
 
-        header: str = f"[r]{self.selected_news.title}[/]\n\n"
+        header: str = f"[r][{self.selected_news.repo}] {self.selected_news.title}[/]\n\n"
         header += f"[dim][b]Posted:[/] {self.selected_news.posted or self.selected_news.date}[/]\n"
 
         if self.selected_news.author:

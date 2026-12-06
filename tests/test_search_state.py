@@ -343,7 +343,7 @@ async def test_browse_header_click_sorts_packages() -> None:
 def _news_item(index: int, date: str, title: str, read: bool):
     from carnage.core.portage.news import News
 
-    return News(index=index, name=f"item-{index}", date=date, title=title, read=read)
+    return News(index=index, name=f"item-{index}", repo="gentoo", date=date, title=title, read=read)
 
 
 class _NewsHarness(App[None]):
@@ -379,6 +379,10 @@ async def test_news_header_click_sorts_items(monkeypatch: pytest.MonkeyPatch) ->
         assert [n.date for n in tab.news_items] == ["2024-01-15", "2024-02-10", "2024-03-01"]
 
         tab.on_data_table_header_selected(_header_event(table, 2))
+        await pilot.pause(0.1)
+        assert [n.repo for n in tab.news_items] == ["gentoo", "gentoo", "gentoo"]
+
+        tab.on_data_table_header_selected(_header_event(table, 3))
         await pilot.pause(0.1)
         assert [n.title for n in tab.news_items] == ["Alpha", "Mike", "Zulu"]
 
