@@ -94,27 +94,19 @@ def has_remote_cache() -> bool:
     return _remote_cache_available
 
 
-def run_xml_query(args: list[str]) -> bytes | None:
+def run_xml_query_union(args: list[str]) -> tuple[bytes | None, bytes | None]:
     """
-    Run an eix --xml query against the local database first.
+    Run an eix --xml query against both databases, local first.
 
-    The local tree is always fresher than the remote snapshot, so it wins
-    whenever eix reports matches. The remote cache runs only as a fallback
-    for packages the local database knows nothing about (unsynced overlays)
-    or when the local query errors. Returns None when neither matched.
-
-    eix exit status is the intended signal here: 0 means matches, 1 means
-    no matches, anything else is an error. The real parse downstream stays
-    the safety net for pathological exit-0-with-garbage output.
+    Unlike run_xml_query, the remote leg always runs: packages that exist
+    in both databases show local rows plus remote-only rows from overlays
+    the local tree does not index. Callers merge the two outputs with local
+    winning every conflict. Either side may be None (no match or error).
     """
     local: CompletedProcess[bytes] = tracked_run(["eix", "--xml", *args])
-
-    if local.returncode == 0 and local.stdout.strip():
-        return local.stdout
+    local_out: bytes | None = local.stdout if local.returncode == 0 and local.stdout.strip() else None
 
     remote: CompletedProcess[bytes] = tracked_run(["eix", "-R", "--xml", *args])
+    remote_out: bytes | None = remote.stdout if remote.returncode == 0 and remote.stdout.strip() else None
 
-    if remote.returncode == 0 and remote.stdout.strip():
-        return remote.stdout
-
-    return None
+    return local_out, remote_out

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from lxml import etree
 
 from carnage.core.commands_config import CommandsConfiguration, get_commands_config, is_valid_component
-from carnage.core.eix.eix import run_xml_query
+from carnage.core.eix.eix import run_xml_query_union
 from carnage.core.process import tracked_run
 
 if TYPE_CHECKING:
@@ -345,6 +345,61 @@ def _parse_package(package_elem: etree._Element, category: str) -> Package | Non
     )
 
 
+def _parse_output(stdout: bytes) -> list[Package]:
+    """Parse one eix --xml document into packages (no repo grounding)."""
+    # Bytes go straight to lxml: decoding to str first only to re-encode here
+    # copied a multi-megabyte document twice per query.
+    parser = etree.XMLParser(recover=True, remove_comments=True)
+    root = etree.fromstring(stdout, parser=parser)
+
+    if root is None:
+        return []
+
+    packages: list[Package] = []
+
+    category_elems = root.xpath("//category")
+    for category_elem in category_elems:
+        category_name = category_elem.get("name", "")
+
+        # Get all packages in this category
+        package_elems = category_elem.xpath("package")
+        for package_elem in package_elems:
+            pkg: Package | None = _parse_package(package_elem, category_name)
+            if pkg is not None:
+                packages.append(pkg)
+
+    return packages
+
+
+def _merge_packages(local_packages: list[Package], remote_packages: list[Package]) -> list[Package]:
+    """
+    Union local and remote results, local winning every conflict.
+
+    Packages merge by full name; versions by (id, repository). Local rows
+    are always fresher (repo attribution, installed flags, IUSE), so a
+    remote version only survives when its (id, repo) pair is absent
+    locally. Package-level metadata (description, homepage, licenses)
+    always comes from the local row.
+    """
+    merged: dict[str, Package] = {pkg.full_name: pkg for pkg in local_packages}
+
+    for remote_pkg in remote_packages:
+        local_pkg = merged.get(remote_pkg.full_name)
+
+        if local_pkg is None:
+            merged[remote_pkg.full_name] = remote_pkg
+            continue
+
+        known: set[tuple[str, str | None]] = {(v.id, v.repository) for v in local_pkg.versions}
+
+        for version in remote_pkg.versions:
+            if (version.id, version.repository) not in known:
+                local_pkg.versions.append(version)
+                known.add((version.id, version.repository))
+
+    return list(merged.values())
+
+
 def _vardb() -> Any:
     """Live installed-packages database (tiny seam so tests can fake it)."""
     import portage
@@ -415,9 +470,10 @@ def fetch_packages_by_query(query: list[str], append_cfg: bool = True) -> list[P
     """
     Fetch packages from eix using search query arguments.
 
-    Local database first, remote cache as fallback: the local tree is always
-    fresher, and remote-only packages (unsynced overlays) still resolve via
-    the fallback.
+    Queries both databases and unions the results: the local tree is always
+    fresher so its rows win every conflict, while the remote cache
+    contributes packages and versions from overlays the local tree does not
+    index.
 
     Args:
         query: List of search query arguments
@@ -435,33 +491,17 @@ def fetch_packages_by_query(query: list[str], append_cfg: bool = True) -> list[P
     else:
         args = list(query)
 
-    stdout: bytes | None = run_xml_query(args)
+    local_out, remote_out = run_xml_query_union(args)
 
     # Neither database produced anything usable: no matches, a broken cache,
     # or non-XML diagnostics. None of these is an error for us.
-    if stdout is None:
+    if local_out is None and remote_out is None:
         return []
 
-    # Bytes go straight to lxml: decoding to str first only to re-encode here
-    # copied a multi-megabyte document twice per query.
-    parser = etree.XMLParser(recover=True, remove_comments=True)
-    root = etree.fromstring(stdout, parser=parser)
-
-    if root is None:
-        return []
-
-    packages: list[Package] = []
-
-    category_elems = root.xpath("//category")
-    for category_elem in category_elems:
-        category_name = category_elem.get("name", "")
-
-        # Get all packages in this category
-        package_elems = category_elem.xpath("package")
-        for package_elem in package_elems:
-            pkg: Package | None = _parse_package(package_elem, category_name)
-            if pkg is not None:
-                packages.append(pkg)
+    packages = _merge_packages(
+        _parse_output(local_out) if local_out is not None else [],
+        _parse_output(remote_out) if remote_out is not None else [],
+    )
 
     _correct_installed_repos(packages)
 
