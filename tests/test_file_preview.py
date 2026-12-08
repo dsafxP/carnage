@@ -275,3 +275,30 @@ async def test_missing_file_notifies(tmp_path: Path, monkeypatch: pytest.MonkeyP
 def test_preview_cap_documented_in_code() -> None:
     assert _PREVIEW_MAX_BYTES == 1_000_000
     assert _PREVIEW_MAX_LINES == 20_000
+
+
+async def test_empty_file_shows_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from rich.text import Text
+
+    monkeypatch.setattr(detail_module, "get_config", lambda: _Config())
+
+    target = tmp_path / "empty"
+    target.write_text("")
+
+    app = _Harness(_package())
+
+    async with app.run_test() as pilot:
+        widget = app.query_one(PackageDetailWidget)
+        await pilot.pause(0.5)
+
+        shown: list[tuple[str, object]] = []
+        monkeypatch.setattr(
+            widget.app.screen, "log_preview", lambda header, body: shown.append((header, body)), raising=False
+        )
+
+        widget._preview_file(str(target))
+        await pilot.pause(1.5)
+
+        assert len(shown) == 1
+        assert isinstance(shown[0][1], Text)
+        assert "empty" in str(shown[0][1]).lower()

@@ -635,6 +635,8 @@ class PackageDetailWidget(Widget):
 
         if b"\x00" in raw:
             body: RenderableType = Text.from_markup("[dim]<binary file, not previewed>[/]")
+        elif not raw.strip():
+            body = Text.from_markup("[dim]<empty file>[/]")
         else:
             text = raw[:_PREVIEW_MAX_BYTES].decode("utf-8", errors="replace")
             lines = text.split("\n")
