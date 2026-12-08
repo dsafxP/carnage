@@ -36,6 +36,13 @@ if TYPE_CHECKING:
     from rich.console import RenderableType
 
 
+# Preview backstop, not a feature limit: /etc holds a single file over
+# 1MB, so anything bigger is either a log that escaped rotation or a
+# binary the NUL sniff missed.
+_PREVIEW_MAX_BYTES = 1_000_000
+_PREVIEW_MAX_LINES = 20_000
+
+
 def default_version(package: Package) -> PackageVersion | None:
     """
     Select the default version to highlight for a package.
@@ -138,7 +145,7 @@ def _build_dep_tree(node: TreeNode[str], deps: list, index: int = 0, depth: int 
     return position
 
 
-def _build_file_tree(node: TreeNode[str], prefix: str, contents: dict) -> None:
+def _build_file_tree(node: TreeNode[tuple[str, str | None]], prefix: str, contents: dict) -> None:
     """Recursively build a Textual Tree from a flat CONTENTS path dict."""
     from rich.markup import escape
     from rich.text import Text
@@ -167,7 +174,7 @@ def _build_file_tree(node: TreeNode[str], prefix: str, contents: dict) -> None:
             if i < len(parts) - 1:
                 dir_paths.add(f"{parent}/{name}" if parent else f"/{name}")
 
-    def _add_children(node: TreeNode[str], prefix: str) -> None:
+    def _add_children(node: TreeNode[tuple[str, str | None]], prefix: str) -> None:
         for child_name in sorted(set(children.get(prefix, []))):
             child_path: str = f"{prefix}/{child_name}"
             entry_type = contents.get(child_path, [None])[0]
@@ -176,17 +183,19 @@ def _build_file_tree(node: TreeNode[str], prefix: str, contents: dict) -> None:
             if is_dir:
                 label = Text("📂 ", style="dim")
                 label.append(escape(child_name), style=f"bold magenta link file://{child_path}")
-                branch: TreeNode[str] = node.add(label, expand=config.expand)
+                branch: TreeNode[tuple[str, str | None]] = node.add(
+                    label, data=(child_path, "dir"), expand=config.expand
+                )
                 _add_children(branch, child_path)
             elif entry_type == "sym":
                 label = Text("🔗 ", style="")
                 label.append(escape(child_name), style=f"cyan link file://{child_path}")
-                node.add_leaf(label)
+                node.add_leaf(label, data=(child_path, "sym"))
             else:
                 label = Text("📄 ", style="")
                 label.append(escape(child_name), style=f"green link file://{child_path}")
                 label.highlight_regex(r"\.[^/]+$", "bold red")
-                node.add_leaf(label)
+                node.add_leaf(label, data=(child_path, contents.get(child_path, [None])[0]))
 
     _add_children(node, prefix)
 
@@ -263,7 +272,7 @@ class PackageDetailWidget(Widget):
                     yield Static(id="pkg-ebuild-content")
 
             with TabPane("Installed Files", id="tab-files", disabled=not self.package.is_installed()):
-                yield Tree("/", id="pkg-files-tree")
+                yield Tree[tuple[str, str | None]]("/", id="pkg-files-tree")
 
     def on_mount(self) -> None:
         table = self.query_one("#pkg-versions-table", DataTable)
@@ -584,7 +593,7 @@ class PackageDetailWidget(Widget):
             return
 
         try:
-            tree: Tree[str] = self.query_one("#pkg-files-tree", Tree)
+            tree: Tree[tuple[str, str | None]] = self.query_one("#pkg-files-tree", Tree)
         except NoMatches:
             # The widget was removed while portage was answering.
             return
@@ -596,6 +605,65 @@ class PackageDetailWidget(Widget):
 
         _build_file_tree(tree.root, "", contents)
         tree.root.expand()
+
+    def on_tree_node_selected(self, event: Tree.NodeSelected) -> None:
+        """Preview a text file from the installed-files tree in the log pane."""
+        if event.node.tree.id != "pkg-files-tree":
+            return
+
+        data = event.node.data
+        if not isinstance(data, tuple) or len(data) != 2:
+            return
+
+        path, entry_type = data
+        if entry_type in ("dir", "sym") or not path:
+            return
+
+        self._preview_file(path)
+
+    @work(thread=True, group="pkg-file-preview")
+    def _preview_file(self, path: str) -> None:
+        """Read and highlight a file off the event loop (plain filesystem, no portage)."""
+        from rich.syntax import Syntax
+        from rich.text import Text
+
+        try:
+            raw = Path(path).read_bytes()[: _PREVIEW_MAX_BYTES + 1]
+        except OSError as e:
+            self._post_to_loop(self.notify, f"Cannot read {path}: {e}", severity="error")
+            return
+
+        if b"\x00" in raw:
+            body: RenderableType = Text.from_markup("[dim]<binary file, not previewed>[/]")
+        else:
+            text = raw[:_PREVIEW_MAX_BYTES].decode("utf-8", errors="replace")
+            lines = text.split("\n")
+            truncated = len(raw) > _PREVIEW_MAX_BYTES or len(lines) > _PREVIEW_MAX_LINES
+            shown = "\n".join(lines[:_PREVIEW_MAX_LINES]).strip()
+
+            if truncated:
+                shown += "\n[dim]… (truncated)[/]"
+
+            try:
+                lexer = Syntax.guess_lexer(path, shown)
+            except Exception:
+                lexer = "text"
+
+            body = Syntax(shown, lexer, theme=get_config().syntax_style, word_wrap=False)
+
+        self._post_to_loop(self._show_file_preview, path, body)
+
+    def _show_file_preview(self, path: str, body: "RenderableType") -> None:
+        """Write a fetched preview to the log pane (event loop only)."""
+        try:
+            screen = self.app.screen
+        except NoActiveAppError:
+            return
+
+        if not hasattr(screen, "log_preview"):
+            return
+
+        screen.log_preview(f"[dim][link=file://{path}]{path}[/][/]", body)  # type: ignore[attr-defined]
 
     def _load_versions_table(self) -> None:
         """Fill the versions table without blocking the event loop."""

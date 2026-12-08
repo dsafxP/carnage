@@ -1,6 +1,6 @@
 """Main screen with tabs for Carnage."""
 
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from rich.markup import MarkupError, escape
 from textual import work
@@ -21,6 +21,9 @@ from carnage.tui.widgets.operation_log import OperationLog
 from carnage.tui.widgets.overlay_tab import OverlaysTab
 from carnage.tui.widgets.table_tab import TableTab
 from carnage.tui.widgets.use_tab import UseFlagsTab
+
+if TYPE_CHECKING:
+    from rich.console import RenderableType
 
 
 class MainScreen(Screen):
@@ -127,6 +130,27 @@ class MainScreen(Screen):
             # The app's own [dim]/[red] markers stay markup, everything else
             # falls back to literal text.
             log_pane.write(escape(line))
+
+    def log_preview(self, header: str, body: "RenderableType") -> None:
+        """Show a file preview in the log pane (event loop only)."""
+        from rich.text import Text
+
+        log_pane = self._log_pane
+
+        if log_pane is None:
+            log_pane = self._log_pane = self.query_one("#operation-log", OperationLog)
+
+        config: Configuration = get_config()
+
+        if not log_pane.display and config.automatic_pane:
+            log_pane.display = True
+
+        try:
+            log_pane.write(Text.from_markup(header))
+        except MarkupError:
+            log_pane.write(Text(header))
+
+        log_pane.write(body)
 
     @work(thread=True)
     def _probe_eix_availability(self) -> None:

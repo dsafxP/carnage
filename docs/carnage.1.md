@@ -133,6 +133,9 @@ Only while the log view pane is focused.
 | w   | Deselect (remove from @world set) selected package. |
 | n   | Don't replace (add to @world set) selected package. |
 
+Selecting a text file in the Installed Files tab prints a preview to
+the operation log (binaries, symlinks and directories are skipped).
+
 ## Overlays
 
 | Key | Description                            |

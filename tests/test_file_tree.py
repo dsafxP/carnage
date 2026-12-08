@@ -16,12 +16,12 @@ class _FakeNode:
         self.branches: list[tuple[str, _FakeNode]] = []
         self.leaves: list[str] = []
 
-    def add(self, label, expand: bool = False) -> _FakeNode:
+    def add(self, label, data=None, expand: bool = False) -> _FakeNode:
         child = _FakeNode()
         self.branches.append((str(label), child))
         return child
 
-    def add_leaf(self, label) -> None:
+    def add_leaf(self, label, data=None) -> None:
         self.leaves.append(str(label))
 
 
