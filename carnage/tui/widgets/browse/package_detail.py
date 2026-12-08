@@ -255,12 +255,12 @@ class PackageDetailWidget(Widget):
                         disabled=True,
                     )
 
-            with TabPane("Ebuild", id="tab-ebuild"):
-                with VerticalScroll(id="pkg-ebuild-scroll"):
-                    yield Static(id="pkg-ebuild-content")
-
             with TabPane("Dependencies", id="tab-deps"):
                 yield Tree(f"{self.package.full_name}", id="pkg-deps-tree")
+
+            with TabPane("Ebuild", id="tab-ebuild", disabled=True):
+                with VerticalScroll(id="pkg-ebuild-scroll"):
+                    yield Static(id="pkg-ebuild-content")
 
             with TabPane("Installed Files", id="tab-files", disabled=not self.package.is_installed()):
                 yield Tree("/", id="pkg-files-tree")
@@ -325,9 +325,7 @@ class PackageDetailWidget(Widget):
                 )
 
             if not path_str:
-                renderable = Text.from_markup(
-                    f"[red]{self.package.category}/{self.package.name} ebuild path not found.[/]"
-                )
+                self._post_to_loop(self._disable_ebuild_tab, version_id, version_repo)
             else:
                 path = Path(path_str)
                 header: Text = Text.from_markup(f"[dim][link=file://{path}]{path}[/][/]\n")
@@ -346,9 +344,24 @@ class PackageDetailWidget(Widget):
                             Syntax(content, "bash", theme=config.syntax_style, line_numbers=True, word_wrap=False),
                         )
 
-            self._post_to_loop(self._show_ebuild, version_id, version_repo, renderable)
+                self._post_to_loop(self._show_ebuild, version_id, version_repo, renderable)
         except Exception as e:
             self._post_to_loop(self.notify, f"Failed to load ebuild: {e}", severity="error")
+
+    def _disable_ebuild_tab(self, version_id: str, version_repo: str | None) -> None:
+        """Park the ebuild tab when the selected version has no local ebuild (event loop only)."""
+        if (
+            self.selected_version is None
+            or self.selected_version.id != version_id
+            or (self.selected_version.repository or None) != (version_repo or None)
+        ):
+            return
+
+        try:
+            self.query_one("#tab-ebuild", TabPane).disabled = True
+        except NoMatches:
+            # The widget was removed while the worker was reading.
+            pass
 
     def _show_ebuild(self, version_id: str, version_repo: str | None, renderable: "RenderableType") -> None:
         """Display a fetched ebuild unless the selection moved on (event loop only)."""
@@ -360,6 +373,7 @@ class PackageDetailWidget(Widget):
             return
 
         try:
+            self.query_one("#tab-ebuild", TabPane).disabled = False
             self.query_one("#pkg-ebuild-content", Static).update(renderable)
         except NoMatches:
             # The widget was removed while the worker was reading.
@@ -781,8 +795,9 @@ class PackageDetailWidget(Widget):
         self._load_world_file_status()
         self._load_installed_files()
         self._load_versions_table()
-        # Re-enable the files tab
+        # Re-enable the files and ebuild tabs (installed implies a local ebuild)
         self.query_one("#tab-files").disabled = False
+        self.query_one("#tab-ebuild", TabPane).disabled = False
 
     def _mark_uninstalled(self, saved_package_name: str) -> None:
         """Update the Package instance to reflect a successful depclean."""
@@ -796,8 +811,9 @@ class PackageDetailWidget(Widget):
         self._in_world_file = None
         self._update_buttons()
         self._load_versions_table()
-        # Disable the files tab since nothing is installed anymore
+        # Disable the files and ebuild tabs since nothing is installed anymore
         self.query_one("#tab-files").disabled = True
+        self.query_one("#tab-ebuild", TabPane).disabled = True
 
     def _action_apply_use_flags(self) -> None:
         """Diff the checklist against originals and run euse for each change."""
