@@ -10,7 +10,10 @@ def get_all_useflags() -> list[str]:
     """
     Get all available USE flags from eix.
 
-    Tries with remote cache first (-R flag), falls back to local only.
+    Deliberately prefers the remote cache when available, like the overlay
+    package counts: this enumerates the global flag universe for the USE
+    tab's search corpus, where coverage matters more than freshness, and its
+    output is never empty locally so a fallback could never trigger.
 
     Returns:
         List of USE flag names

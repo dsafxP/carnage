@@ -19,6 +19,11 @@ def get_all_package_counts() -> dict[str, int] | None:
     for an overlay only when all its versions come from there. One database
     scan replaces hundreds of subprocess spawns.
 
+    Unlike package search (local-first), counts deliberately prefer the
+    remote cache when available: they aggregate over the whole overlay
+    universe, where coverage matters more than freshness, and '*' always
+    matches locally so an empty-output fallback could never trigger.
+
     Returns:
         Mapping of overlay name to package count, or None when no eix
         cache exists at all.

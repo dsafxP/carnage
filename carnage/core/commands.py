@@ -47,8 +47,8 @@ def eix_remote_update(app: App) -> None:
     def on_complete(success: bool) -> None:
         if success:
             # The probe result is memoized for the process lifetime; without
-            # this, search and USE queries keep using non -R eix commands
-            # (hiding remote-only packages) until the app is restarted.
+            # this, the overlays tab keeps warning about the remote cache
+            # until the app is restarted.
             invalidate_remote_cache()
             get_cache_manager().clear()
             app.switch_screen(MainScreen())

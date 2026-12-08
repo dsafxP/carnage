@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from lxml import etree
 
 from carnage.core.commands_config import CommandsConfiguration, get_commands_config, is_valid_component
-from carnage.core.eix.eix import has_remote_cache
+from carnage.core.eix.eix import run_xml_query
 from carnage.core.process import tracked_run
 
 if TYPE_CHECKING:
@@ -415,7 +415,9 @@ def fetch_packages_by_query(query: list[str], append_cfg: bool = True) -> list[P
     """
     Fetch packages from eix using search query arguments.
 
-    Uses remote cache if available, falls back to local only.
+    Local database first, remote cache as fallback: the local tree is always
+    fresher, and remote-only packages (unsynced overlays) still resolve via
+    the fallback.
 
     Args:
         query: List of search query arguments
@@ -425,33 +427,25 @@ def fetch_packages_by_query(query: list[str], append_cfg: bool = True) -> list[P
         List of matching Package objects, or an empty list when eix produced
         nothing usable (no matches, a broken cache, or non-XML output)
     """
-    # Build base command based on remote cache availability
-    if has_remote_cache():
-        cmd: list[str] = ["eix", "-R", "--xml"]
-    else:
-        cmd = ["eix", "--xml"]
-
     if append_cfg:
         cmd_config: CommandsConfiguration = get_commands_config()
 
         # Append search flags from configuration
-        cmd.extend(cmd_config.eix_search_flags)
+        args = [*cmd_config.eix_search_flags, *query]
+    else:
+        args = list(query)
 
-    # Append the search query arguments
-    cmd.extend(query)
+    stdout: bytes | None = run_xml_query(args)
 
-    result: CompletedProcess[bytes] = tracked_run(cmd)
-
-    # eix exits 1 when nothing matches, and prints diagnostics rather than XML
-    # when the cache is broken. Neither is an error for us - and recovering from
-    # non-XML used to leave root as None, which then crashed on the xpath below.
-    # Bytes go straight to lxml: decoding to str first only to re-encode here
-    # copied a multi-megabyte document twice per query.
-    if not result.stdout.strip():
+    # Neither database produced anything usable: no matches, a broken cache,
+    # or non-XML diagnostics. None of these is an error for us.
+    if stdout is None:
         return []
 
+    # Bytes go straight to lxml: decoding to str first only to re-encode here
+    # copied a multi-megabyte document twice per query.
     parser = etree.XMLParser(recover=True, remove_comments=True)
-    root = etree.fromstring(result.stdout, parser=parser)
+    root = etree.fromstring(stdout, parser=parser)
 
     if root is None:
         return []
