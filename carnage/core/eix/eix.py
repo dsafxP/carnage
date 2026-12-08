@@ -4,8 +4,6 @@ import shutil
 import subprocess
 from subprocess import CompletedProcess
 
-from lxml import etree
-
 from carnage.core.process import tracked_run
 
 _remote_cache_available: bool | None = None
@@ -96,38 +94,27 @@ def has_remote_cache() -> bool:
     return _remote_cache_available
 
 
-def _stdout_is_usable_xml(stdout: bytes) -> bool:
-    """Whether eix output parses to a non-empty XML document."""
-    if not stdout.strip():
-        return False
-
-    try:
-        parser = etree.XMLParser(recover=True, remove_comments=True)
-        root = etree.fromstring(stdout, parser=parser)
-    except etree.ParseError:
-        return False
-
-    return root is not None and len(root) > 0
-
-
 def run_xml_query(args: list[str]) -> bytes | None:
     """
     Run an eix --xml query against the local database first.
 
     The local tree is always fresher than the remote snapshot, so it wins
-    whenever it produces anything usable. The remote cache runs only as a
-    fallback for packages the local database knows nothing about (unsynced
-    overlays) or when local output is broken. Returns None when neither
-    produced usable XML.
+    whenever eix reports matches. The remote cache runs only as a fallback
+    for packages the local database knows nothing about (unsynced overlays)
+    or when the local query errors. Returns None when neither matched.
+
+    eix exit status is the intended signal here: 0 means matches, 1 means
+    no matches, anything else is an error. The real parse downstream stays
+    the safety net for pathological exit-0-with-garbage output.
     """
     local: CompletedProcess[bytes] = tracked_run(["eix", "--xml", *args])
 
-    if _stdout_is_usable_xml(local.stdout):
+    if local.returncode == 0 and local.stdout.strip():
         return local.stdout
 
     remote: CompletedProcess[bytes] = tracked_run(["eix", "-R", "--xml", *args])
 
-    if _stdout_is_usable_xml(remote.stdout):
+    if remote.returncode == 0 and remote.stdout.strip():
         return remote.stdout
 
     return None

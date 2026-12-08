@@ -58,7 +58,7 @@ def test_local_miss_falls_back_to_remote(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_broken_local_output_falls_back_to_remote(monkeypatch: pytest.MonkeyPatch) -> None:
     xml = '<eix><category name="app-editors"><package name="vim"/></category></eix>'
-    results = [_fake_result("eix: error: broken cache"), _fake_result(xml)]
+    results = [_fake_result("eix: error: broken cache", 2), _fake_result(xml)]
 
     def fake_tracked_run(cmd: list[str], *args, **kwargs) -> CompletedProcess[bytes]:
         return results.pop(0)
