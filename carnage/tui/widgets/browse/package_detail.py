@@ -663,7 +663,7 @@ class PackageDetailWidget(Widget):
         if not hasattr(screen, "log_preview"):
             return
 
-        screen.log_preview(f"[dim][link=file://{path}]{path}[/][/]", body)  # type: ignore[attr-defined]
+        screen.log_preview(f"[dim]◉ preview [link=file://{path}]{path}[/][/]", body)  # type: ignore[attr-defined]
 
     def _load_versions_table(self) -> None:
         """Fill the versions table without blocking the event loop."""
